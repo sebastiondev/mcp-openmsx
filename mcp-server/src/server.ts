@@ -148,8 +148,21 @@ Examples:
 async function startHttpServer()
 {
 	const app = express();
-	app.use(express.json());
-	
+	app.use(express.json({ limit: '4mb' }));
+
+	const port = Number(process.env.MCP_HTTP_PORT) || 3000;
+	const host = process.env.MCP_HTTP_HOST || '127.0.0.1';
+
+	// DNS-rebinding protection: require an explicit, non-empty allowlist.
+	// If MCP_ALLOWED_ORIGINS is unset, fall back to loopback origins for the
+	// configured port so that a default `mcp-openmsx http` launch is not
+	// exploitable via a victim browser or LAN peer.
+	const allowedOrigins = (process.env.MCP_ALLOWED_ORIGINS
+		?.split(',')
+		.map(o => o.trim())
+		.filter(o => o.length > 0))
+		|| [`http://localhost:${port}`, `http://127.0.0.1:${port}`];
+
 	const transports: { [sessionId: string]: InstanceType<typeof StreamableHTTPServerTransport> } = {};
 	
 	// Handle POST requests for client-to-server communication
@@ -163,7 +176,7 @@ async function startHttpServer()
 			transport = new StreamableHTTPServerTransport({
 				sessionIdGenerator: () => randomUUID(),
 				enableDnsRebindingProtection: true,
-				allowedOrigins: process.env.MCP_ALLOWED_ORIGINS?.split(',') || [],
+				allowedOrigins,
 				onsessioninitialized: (sessionId) => {
 					transports[sessionId] = transport;
 				}
@@ -204,9 +217,9 @@ async function startHttpServer()
 	app.get('/mcp', handleSessionRequest);
 	app.delete('/mcp', handleSessionRequest);
 
-	const port = process.env.MCP_HTTP_PORT || 3000;
-	app.listen(port, () => {
-		console.log(`MCP Server listening on port ${port}`);
+	app.listen(port, host, () => {
+		console.log(`MCP Server listening on ${host}:${port}`);
+		console.log(`Allowed origins: ${allowedOrigins.join(', ')}`);
 	});
 }
 
